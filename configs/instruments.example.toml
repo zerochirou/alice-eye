@@ -1,0 +1,48 @@
+# Example fleet configuration for alice-eye.
+# Replace endpoints and adapter kinds once target instrument protocols are attached.
+
+[[instruments]]
+id = "sensor-rack-01"
+name = "Rack 01 Thermal Probe"
+kind = "sensor"
+endpoint = "sim://rack-01/temperature"
+poll_interval_s = 1.0
+enabled = true
+tags = ["dc-east", "thermal"]
+
+[instruments.metadata]
+metric = "temperature_c"
+base_value = 24.5
+jitter = 1.2
+min_threshold = 10.0
+max_threshold = 45.0
+
+[[instruments]]
+id = "cam-gate-01"
+name = "Gate 01 Health Probe"
+kind = "camera"
+endpoint = "sim://gate-01/fps"
+poll_interval_s = 2.0
+enabled = true
+tags = ["perimeter", "gate"]
+
+[instruments.metadata]
+metric = "frame_rate_fps"
+base_value = 30.0
+jitter = 2.0
+min_threshold = 15.0
+
+[[instruments]]
+id = "probe-core-gw"
+name = "Core Gateway Latency"
+kind = "network_probe"
+endpoint = "sim://core-gw/rtt"
+poll_interval_s = 1.0
+enabled = true
+tags = ["network", "core"]
+
+[instruments.metadata]
+metric = "rtt_ms"
+base_value = 4.2
+jitter = 1.5
+max_threshold = 50.0
