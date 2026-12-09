@@ -24,6 +24,9 @@ class AttendanceRecord(BaseModel):
     confidence_score: float
     liveness_score: float
     snapshot_path: str | None = None
+    full_name: str | None = None
+    external_id: str | None = None
+    role: str | None = None
 
 
 class AttendanceRepository(Protocol):
@@ -102,20 +105,22 @@ class PostgresAttendanceRepository:
         clauses: list[str] = []
         params: list[object] = []
         if camera_id is not None:
-            clauses.append("camera_id = %s")
+            clauses.append("a.camera_id = %s")
             params.append(camera_id)
         if user_id is not None:
-            clauses.append("user_id = %s")
+            clauses.append("a.user_id = %s")
             params.append(user_id)
 
         where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         params.append(limit)
         query = f"""
-            SELECT id, user_id, camera_id, timestamp,
-                   confidence_score, liveness_score, snapshot_path
-            FROM attendance_logs
+            SELECT a.id, a.user_id, a.camera_id, a.timestamp,
+                   a.confidence_score, a.liveness_score, a.snapshot_path,
+                   u.full_name, u.external_id, u.role
+            FROM attendance_logs a
+            LEFT JOIN users u ON u.id = a.user_id
             {where_sql}
-            ORDER BY timestamp DESC
+            ORDER BY a.timestamp DESC
             LIMIT %s
         """
         with psycopg.connect(self._dsn) as conn, conn.cursor() as cur:
@@ -130,6 +135,9 @@ class PostgresAttendanceRepository:
                 confidence_score=float(row[4]),
                 liveness_score=float(row[5]),
                 snapshot_path=str(row[6]) if row[6] is not None else None,
+                full_name=str(row[7]) if row[7] is not None else None,
+                external_id=str(row[8]) if row[8] is not None else None,
+                role=str(row[9]) if row[9] is not None else None,
             )
             for row in rows
         ]

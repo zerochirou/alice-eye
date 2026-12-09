@@ -2,15 +2,36 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Protocol
 from uuid import UUID, uuid4
 
 import numpy as np
 import psycopg
 from numpy.typing import NDArray
+from pydantic import BaseModel
 from qdrant_client import QdrantClient, models
 
 from alice_eye.storage.database import QDRANT_COLLECTION
+
+
+class EnrolledUserRecord(BaseModel):
+    """Summary of an enrolled user stored in PostgreSQL."""
+
+    id: UUID
+    external_id: str
+    id_type: str
+    full_name: str
+    role: str
+    status: str
+    model_pack: str | None = None
+    created_at: datetime
+
+
+class UserDirectoryRepository(Protocol):
+    """Read-only contract for listing enrolled users."""
+
+    def list_users(self, *, limit: int = 200) -> list[EnrolledUserRecord]: ...
 
 
 class EnrollmentRepository(Protocol):
@@ -116,3 +137,36 @@ class HybridEnrollmentRepository:
             ],
         )
         return user_id, qdrant_point_id
+
+    def list_users(self, *, limit: int = 200) -> list[EnrolledUserRecord]:
+        """Return enrolled users ordered newest-first with their active model pack."""
+        query = """
+            SELECT u.id, u.external_id, u.id_type, u.full_name, u.role, u.status,
+                   fe.model_pack, u.created_at
+            FROM users u
+            LEFT JOIN LATERAL (
+                SELECT model_pack
+                FROM face_embeddings
+                WHERE user_id = u.id
+                ORDER BY updated_at DESC
+                LIMIT 1
+            ) fe ON TRUE
+            ORDER BY u.created_at DESC
+            LIMIT %s
+        """
+        with psycopg.connect(self._dsn) as conn, conn.cursor() as cur:
+            cur.execute(query, (limit,))
+            rows = cur.fetchall()
+        return [
+            EnrolledUserRecord(
+                id=row[0],
+                external_id=str(row[1]),
+                id_type=str(row[2]),
+                full_name=str(row[3]),
+                role=str(row[4]),
+                status=str(row[5]),
+                model_pack=str(row[6]) if row[6] is not None else None,
+                created_at=row[7],
+            )
+            for row in rows
+        ]

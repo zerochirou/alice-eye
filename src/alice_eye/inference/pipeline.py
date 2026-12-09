@@ -45,6 +45,11 @@ class InferencePipeline:
         """Return active inference threshold configuration."""
         return self._config
 
+    @property
+    def extractor(self) -> FaceExtractor:
+        """Return face detector and embedding extractor."""
+        return self._extractor
+
     def infer_file(self, image_path: Path) -> FrameInferenceResult:
         """Load an image from disk and run the full inference pipeline."""
         raw = cv2.imread(str(image_path))

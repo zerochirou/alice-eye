@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>alice-eye | Konsol Verifikasi Wajah &amp; Kehadiran</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <svg class="brand-mark" width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <rect x="2.5" y="2.5" width="19" height="19" rx="4" stroke="currentColor" stroke-width="1.75"/>
+          <circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="1.75"/>
+          <path d="M12 2.5V5.5M12 18.5V21.5M2.5 12H5.5M18.5 12H21.5" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>
+        </svg>
+        <div>
+          <div class="brand-name">alice-eye</div>
+          <div class="brand-sub" id="model-info">Memuat status sistem...</div>
+        </div>
+      </div>
+
+      <nav class="tabs" role="tablist" aria-label="Navigasi utama">
+        <button class="tab-btn active" role="tab" aria-selected="true" aria-controls="panel-attendance" id="tab-attendance" data-tab="attendance">
+          Kehadiran
+        </button>
+        <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-verify" id="tab-verify" data-tab="verify">
+          Verifikasi Wajah
+        </button>
+        <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-enroll" id="tab-enroll" data-tab="enroll">
+          Pendaftaran
+        </button>
+      </nav>
+
+      <div class="topbar-actions">
+        <div class="health-pill" id="health-pill" title="Status API inferensi">
+          <span class="health-dot" id="health-dot"></span>
+          <span id="health-label">Menghubungkan</span>
+        </div>
+        <button type="button" class="icon-btn" id="theme-toggle" aria-label="Ganti tema terang atau gelap" title="Ganti tema">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="1.75"/>
+            <path d="M12 2V4M12 20V22M4.93 4.93L6.34 6.34M17.66 17.66L19.07 19.07M2 12H4M20 12H22M4.93 19.07L6.34 17.66M17.66 6.34L19.07 4.93" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- TAB 1: ATTENDANCE -->
+    <section id="panel-attendance" class="panel active" role="tabpanel" aria-labelledby="tab-attendance">
+      <div class="panel-header">
+        <div>
+          <h1>Log Kehadiran</h1>
+          <p class="muted">Pantau verifikasi yang tercatat dari kamera RTSP maupun konsol web.</p>
+        </div>
+        <div class="header-controls">
+          <label class="toggle-control">
+            <input type="checkbox" id="auto-refresh-toggle" checked>
+            <span>Auto-refresh (5 dtk)</span>
+          </label>
+          <button type="button" class="btn btn-secondary" id="refresh-attendance-btn">Muat Ulang</button>
+        </div>
+      </div>
+
+      <div class="stats-grid">
+        <div class="stat-card">
+          <div class="stat-label">Log Ditampilkan</div>
+          <div class="stat-value tabular" id="stat-total-logs">-</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Kamera Terlihat</div>
+          <div class="stat-value tabular" id="stat-cameras">-</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Rata-rata Similarity</div>
+          <div class="stat-value tabular" id="stat-avg-conf">-</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Rata-rata Liveness</div>
+          <div class="stat-value tabular" id="stat-avg-live">-</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="toolbar">
+          <div class="toolbar-group">
+            <input type="search" id="attendance-search" class="input" placeholder="Cari nama, ID eksternal, atau kamera..." aria-label="Cari log kehadiran">
+            <select id="attendance-camera-filter" class="input select-sm" aria-label="Filter kamera">
+              <option value="">Semua kamera</option>
+            </select>
+            <select id="attendance-limit" class="input select-sm" aria-label="Jumlah baris">
+              <option value="25">25 baris</option>
+              <option value="50" selected>50 baris</option>
+              <option value="100">100 baris</option>
+              <option value="200">200 baris</option>
+            </select>
+          </div>
+          <div class="muted small tabular" id="attendance-updated-at">Belum dimuat</div>
+        </div>
+
+        <div id="attendance-error" class="alert alert-error hidden" role="alert"></div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Nama</th>
+                <th>ID Eksternal</th>
+                <th>Peran</th>
+                <th>Kamera</th>
+                <th class="num">Similarity</th>
+                <th class="num">Liveness</th>
+                <th>Waktu</th>
+              </tr>
+            </thead>
+            <tbody id="attendance-tbody">
+              <tr>
+                <td colspan="7" class="empty-cell">Memuat data kehadiran...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: VERIFY -->
+    <section id="panel-verify" class="panel" role="tabpanel" aria-labelledby="tab-verify" hidden>
+      <div class="panel-header">
+        <div>
+          <h1>Verifikasi Wajah</h1>
+          <p class="muted">Uji deteksi SCRFD, anti-spoofing MiniFASNet, dan pencocokan ArcFace secara langsung.</p>
+        </div>
+      </div>
+
+      <div class="verify-layout">
+        <div class="card verify-stage-card">
+          <div class="verify-controls">
+            <div class="field-row">
+              <div class="field">
+                <label for="verify-camera-id">ID Kamera</label>
+                <input type="text" id="verify-camera-id" class="input" value="web-console" placeholder="web-console">
+              </div>
+              <label class="checkbox-field">
+                <input type="checkbox" id="verify-record-attendance" checked>
+                <span>Catat kehadiran jika cocok</span>
+              </label>
+            </div>
+
+            <div class="source-actions">
+              <label class="btn btn-primary file-btn">
+                <input type="file" id="verify-file-input" accept="image/*" hidden>
+                Pilih Gambar
+              </label>
+              <button type="button" class="btn btn-secondary" id="webcam-start-btn">Buka Kamera</button>
+              <button type="button" class="btn btn-primary hidden" id="webcam-capture-btn">Ambil &amp; Verifikasi</button>
+              <button type="button" class="btn btn-secondary hidden" id="webcam-auto-btn">Auto-Scan: Mati</button>
+              <button type="button" class="btn btn-ghost hidden" id="webcam-stop-btn">Tutup Kamera</button>
+            </div>
+          </div>
+
+          <div id="verify-error" class="alert alert-error hidden" role="alert"></div>
+
+          <div class="stage-box" id="verify-dropzone">
+            <video id="webcam-video" class="stage-media hidden" autoplay playsinline muted></video>
+            <canvas id="verify-canvas" class="stage-canvas hidden"></canvas>
+            <div id="verify-placeholder" class="stage-placeholder">
+              <p>Tarik dan lepas foto di sini, klik <strong>Pilih Gambar</strong>, atau klik <strong>Buka Kamera</strong>.</p>
+              <p class="muted small">Format didukung: JPG, PNG, WebP. Hasil bounding box dan skor akan tampil di sini.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="card verify-results-card">
+          <div class="card-title-row">
+            <h2>Hasil Analisis</h2>
+            <span class="muted small tabular" id="verify-total-ms"></span>
+          </div>
+
+          <div id="verify-timings" class="timings-row hidden"></div>
+
+          <div id="verify-faces-list" class="faces-list">
+            <div class="empty-box">Belum ada gambar yang diverifikasi.</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: ENROLL -->
+    <section id="panel-enroll" class="panel" role="tabpanel" aria-labelledby="tab-enroll" hidden>
+      <div class="panel-header">
+        <div>
+          <h1>Pendaftaran Pengguna</h1>
+          <p class="muted">Daftarkan wajah baru ke PostgreSQL dan Qdrant, atau lihat daftar pengguna terdaftar.</p>
+        </div>
+        <div class="header-controls">
+          <button type="button" class="btn btn-secondary" id="refresh-users-btn">Muat Ulang Daftar</button>
+        </div>
+      </div>
+
+      <div class="enroll-layout">
+        <div class="card">
+          <h2>Tambah / Perbarui Wajah</h2>
+          <form id="enroll-form" class="form-stack">
+            <div class="field">
+              <label for="enroll-external-id">ID Eksternal (NIK / NIM / Badge)</label>
+              <input type="text" id="enroll-external-id" class="input" required placeholder="Contoh: EMP-1042">
+            </div>
+
+            <div class="field">
+              <label for="enroll-full-name">Nama Lengkap</label>
+              <input type="text" id="enroll-full-name" class="input" required placeholder="Contoh: Budi Santoso">
+            </div>
+
+            <div class="field-row">
+              <div class="field">
+                <label for="enroll-role">Peran / Divisi</label>
+                <input type="text" id="enroll-role" class="input" value="member" placeholder="Engineering">
+              </div>
+              <div class="field">
+                <label for="enroll-id-type">Tipe ID</label>
+                <select id="enroll-id-type" class="input">
+                  <option value="employee">Employee</option>
+                  <option value="student">Student</option>
+                  <option value="visitor">Visitor</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="enroll-file-input">Foto Wajah (1 wajah jelas menghadap depan)</label>
+              <div class="source-actions">
+                <label class="btn btn-secondary file-btn">
+                  <input type="file" id="enroll-file-input" accept="image/*" hidden>
+                  Pilih Foto
+                </label>
+                <button type="button" class="btn btn-secondary" id="enroll-cam-btn">Ambil dari Kamera</button>
+              </div>
+              <div id="enroll-cam-wrap" class="enroll-cam-wrap hidden">
+                <video id="enroll-video" autoplay playsinline muted></video>
+                <div class="enroll-cam-actions">
+                  <button type="button" class="btn btn-primary" id="enroll-snap-btn">Jepret Foto</button>
+                  <button type="button" class="btn btn-ghost" id="enroll-cam-close-btn">Batal</button>
+                </div>
+              </div>
+              <div id="enroll-preview-wrap" class="enroll-preview hidden">
+                <img id="enroll-preview-img" alt="Pratinjau foto pendaftaran">
+                <span class="small muted" id="enroll-file-name"></span>
+              </div>
+            </div>
+
+            <div id="enroll-feedback" class="alert hidden" role="status"></div>
+
+            <button type="submit" class="btn btn-primary" id="enroll-submit-btn">Simpan Pendaftaran</button>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="toolbar">
+            <h2>Pengguna Terdaftar (<span id="users-count" class="tabular">0</span>)</h2>
+            <input type="search" id="users-search" class="input" placeholder="Cari nama atau ID..." aria-label="Cari pengguna terdaftar">
+          </div>
+
+          <div id="users-error" class="alert alert-error hidden" role="alert"></div>
+
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Nama</th>
+                  <th>ID Eksternal</th>
+                  <th>Tipe</th>
+                  <th>Peran</th>
+                  <th>Model</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="users-tbody">
+                <tr>
+                  <td colspan="6" class="empty-cell">Memuat daftar pengguna...</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js" defer></script>
+</body>
+</html>

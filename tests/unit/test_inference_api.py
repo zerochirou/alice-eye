@@ -12,6 +12,7 @@ from numpy.typing import NDArray
 
 from alice_eye.api.inference_app import create_inference_app
 from alice_eye.enrollment.extractor import DetectedFace
+from alice_eye.enrollment.repository import EnrolledUserRecord
 from alice_eye.inference import FaceMatch, InferenceConfig, InferencePipeline
 from alice_eye.storage.attendance import AttendanceRecord
 
@@ -208,3 +209,128 @@ def test_verify_rejects_invalid_image_bytes() -> None:
         files={"file": ("bad.jpg", b"not-an-image", "image/jpeg")},
     )
     assert bad_resp.status_code == 400
+
+
+class FakeEnrollmentRepo:
+    """In-memory enrollment and user directory repository for API tests."""
+
+    def __init__(self) -> None:
+        self.users: list[EnrolledUserRecord] = []
+
+    def save_enrollment(
+        self,
+        *,
+        external_id: str,
+        full_name: str,
+        role: str,
+        id_type: str,
+        model_pack: str,
+        embedding: NDArray[np.float32],
+    ) -> tuple[UUID, UUID]:
+        assert embedding.shape == (512,)
+        uid = uuid4()
+        pid = uuid4()
+        self.users.insert(
+            0,
+            EnrolledUserRecord(
+                id=uid,
+                external_id=external_id,
+                id_type=id_type,
+                full_name=full_name,
+                role=role,
+                status="active",
+                model_pack=model_pack,
+                created_at=datetime.now(tz=UTC),
+            ),
+        )
+        return uid, pid
+
+    def list_users(self, *, limit: int = 200) -> list[EnrolledUserRecord]:
+        return self.users[:limit]
+
+
+def test_web_console_and_status_endpoints() -> None:
+    pipeline = InferencePipeline(
+        extractor=FakeExtractor([]),
+        liveness=FakeLiveness(0.99),
+        searcher=FakeSearcher([]),
+    )
+    client = TestClient(create_inference_app(pipeline=pipeline))
+
+    html_resp = client.get("/")
+    assert html_resp.status_code == 200
+    assert "alice-eye" in html_resp.text
+
+    css_resp = client.get("/static/app.css")
+    assert css_resp.status_code == 200
+
+    js_resp = client.get("/static/app.js")
+    assert js_resp.status_code == 200
+
+    status_resp = client.get("/api/v1/status")
+    assert status_resp.status_code == 200
+    status_body = status_resp.json()
+    assert status_body["status"] == "ok"
+    assert status_body["attendance_enabled"] is False
+    assert status_body["enrollment_enabled"] is False
+
+
+def test_enroll_and_list_users_endpoints() -> None:
+    enroll_repo = FakeEnrollmentRepo()
+    pipeline = InferencePipeline(
+        extractor=FakeExtractor([_sample_face()]),
+        liveness=FakeLiveness(0.99),
+        searcher=FakeSearcher([]),
+    )
+    client = TestClient(
+        create_inference_app(
+            pipeline=pipeline,
+            enrollment_repo=enroll_repo,
+            user_directory_repo=enroll_repo,
+        )
+    )
+
+    enroll_resp = client.post(
+        "/api/v1/enroll",
+        files={"file": ("face.jpg", _encode_sharp_jpeg(), "image/jpeg")},
+        data={
+            "external_id": "EMP-900",
+            "full_name": "Siti Aminah",
+            "role": "ops",
+            "id_type": "employee",
+        },
+    )
+    assert enroll_resp.status_code == 200
+    body = enroll_resp.json()
+    assert body["external_id"] == "EMP-900"
+    assert body["full_name"] == "Siti Aminah"
+    assert body["model_pack"] == "buffalo_l"
+
+    users_resp = client.get("/api/v1/users")
+    assert users_resp.status_code == 200
+    users_body = users_resp.json()
+    assert users_body["count"] == 1
+    assert users_body["users"][0]["external_id"] == "EMP-900"
+
+
+def test_enroll_rejects_image_without_face() -> None:
+    enroll_repo = FakeEnrollmentRepo()
+    pipeline = InferencePipeline(
+        extractor=FakeExtractor([]),
+        liveness=FakeLiveness(0.99),
+        searcher=FakeSearcher([]),
+    )
+    client = TestClient(
+        create_inference_app(
+            pipeline=pipeline,
+            enrollment_repo=enroll_repo,
+            user_directory_repo=enroll_repo,
+        )
+    )
+
+    resp = client.post(
+        "/api/v1/enroll",
+        files={"file": ("empty.jpg", _encode_sharp_jpeg(), "image/jpeg")},
+        data={"external_id": "EMP-901", "full_name": "No Face"},
+    )
+    assert resp.status_code == 422

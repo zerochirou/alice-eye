@@ -3,17 +3,28 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated
+from pathlib import Path
+from typing import Annotated, Literal
 from uuid import UUID
 
 import cv2
 import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from qdrant_client import QdrantClient
 
 from alice_eye.enrollment.extractor import InsightFaceExtractor
+from alice_eye.enrollment.models import QualityConfig
+from alice_eye.enrollment.repository import (
+    EnrolledUserRecord,
+    EnrollmentRepository,
+    HybridEnrollmentRepository,
+    UserDirectoryRepository,
+)
+from alice_eye.enrollment.service import compute_laplacian_variance, l2_normalize
 from alice_eye.inference import (
     FaceDecision,
     FaceMatch,
@@ -67,15 +78,74 @@ class AttendanceListResponse(BaseModel):
     records: list[AttendanceRecord] = Field(default_factory=list)
 
 
+class SystemStatusResponse(BaseModel):
+    """Response payload for GET /api/v1/status."""
+
+    status: str
+    model_pack: str
+    similarity_threshold: float
+    liveness_threshold: float
+    min_face_size: int
+    attendance_enabled: bool
+    enrollment_enabled: bool
+
+
+class EnrolledUserListResponse(BaseModel):
+    """Response payload for GET /api/v1/users."""
+
+    count: int
+    users: list[EnrolledUserRecord] = Field(default_factory=list)
+
+
+class EnrollResponse(BaseModel):
+    """Response payload for POST /api/v1/enroll."""
+
+    user_id: UUID
+    qdrant_point_id: UUID
+    external_id: str
+    full_name: str
+    role: str
+    id_type: str
+    model_pack: str
+    face_size: tuple[int, int]
+    laplacian_var: float
+
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+
 def create_inference_app(
     pipeline: InferencePipeline,
     attendance_repo: AttendanceRepository | None = None,
+    enrollment_repo: EnrollmentRepository | None = None,
+    user_directory_repo: UserDirectoryRepository | None = None,
 ) -> FastAPI:
-    """Build a FastAPI app exposing face verification and attendance endpoints."""
+    """Build a FastAPI app exposing face verification, enrollment, and attendance endpoints."""
     app = FastAPI(
         title="alice-eye Face Verification & Attendance API",
         version="0.1.0",
     )
+    app.mount("/static", StaticFiles(directory=STATIC_DIR, check_dir=False), name="static")
+
+    @app.get("/", include_in_schema=False)
+    async def web_console() -> FileResponse:
+        index_path = STATIC_DIR / "index.html"
+        if not index_path.is_file():
+            raise HTTPException(status_code=404, detail="Web UI assets not found.")
+        return FileResponse(index_path)
+
+    @app.get("/api/v1/status", response_model=SystemStatusResponse)
+    async def system_status() -> SystemStatusResponse:
+        cfg = pipeline.config
+        return SystemStatusResponse(
+            status="ok",
+            model_pack=cfg.model_pack,
+            similarity_threshold=cfg.similarity_threshold,
+            liveness_threshold=cfg.liveness_threshold,
+            min_face_size=cfg.min_face_size,
+            attendance_enabled=attendance_repo is not None,
+            enrollment_enabled=enrollment_repo is not None,
+        )
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:
@@ -170,6 +240,122 @@ def create_inference_app(
         )
         return AttendanceListResponse(count=len(records), records=records)
 
+    @app.get("/api/v1/users", response_model=EnrolledUserListResponse)
+    async def list_users(
+        limit: Annotated[int, Query(ge=1, le=500)] = 200,
+    ) -> EnrolledUserListResponse:
+        directory = user_directory_repo
+        if directory is None and isinstance(enrollment_repo, HybridEnrollmentRepository):
+            directory = enrollment_repo
+        if directory is None:
+            raise HTTPException(
+                status_code=503,
+                detail="User directory repository is not configured.",
+            )
+        users = await run_in_threadpool(directory.list_users, limit=limit)
+        return EnrolledUserListResponse(count=len(users), users=users)
+
+    @app.post("/api/v1/enroll", response_model=EnrollResponse)
+    async def enroll_person(
+        file: Annotated[UploadFile, File(...)],
+        external_id: Annotated[str, Form()],
+        full_name: Annotated[str, Form()],
+        role: Annotated[str, Form()] = "member",
+        id_type: Annotated[Literal["employee", "student", "visitor"], Form()] = "employee",
+    ) -> EnrollResponse:
+        if enrollment_repo is None:
+            raise HTTPException(
+                status_code=503,
+                detail="Enrollment repository is not configured.",
+            )
+
+        clean_external_id = external_id.strip()
+        clean_full_name = full_name.strip()
+        clean_role = role.strip() or "member"
+        if not clean_external_id or not clean_full_name:
+            raise HTTPException(
+                status_code=400,
+                detail="external_id and full_name are required.",
+            )
+
+        raw_bytes = await file.read()
+        if not raw_bytes:
+            raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+
+        buffer = np.frombuffer(raw_bytes, dtype=np.uint8)
+        decoded = cv2.imdecode(buffer, cv2.IMREAD_COLOR)
+        if decoded is None:
+            raise HTTPException(status_code=400, detail="Invalid or unreadable image file.")
+
+        image = np.asarray(decoded, dtype=np.uint8)
+        quality = QualityConfig(
+            min_face_size=pipeline.config.min_face_size,
+            min_laplacian_var=pipeline.config.min_laplacian_var,
+            det_score_threshold=pipeline.config.det_score_threshold,
+        )
+
+        def _extract_and_save() -> EnrollResponse:
+            detections = [
+                d
+                for d in pipeline.extractor.detect(image)
+                if d.det_score >= quality.det_score_threshold
+            ]
+            if not detections:
+                raise HTTPException(status_code=422, detail="No face detected in image.")
+            if len(detections) > 1:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Multiple faces detected. Upload a photo with a single person.",
+                )
+
+            face = detections[0]
+            face_w = round(face.bbox[2] - face.bbox[0])
+            face_h = round(face.bbox[3] - face.bbox[1])
+            if face_w < quality.min_face_size or face_h < quality.min_face_size:
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"Face too small ({face_w}x{face_h}px). "
+                        f"Minimum is {quality.min_face_size}px."
+                    ),
+                )
+
+            laplacian_var = compute_laplacian_variance(image, face.bbox)
+            if laplacian_var < quality.min_laplacian_var:
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"Image too blurry (sharpness {laplacian_var:.1f} < "
+                        f"{quality.min_laplacian_var:.1f})."
+                    ),
+                )
+
+            if face.kps is None or face.kps.shape != (5, 2):
+                raise HTTPException(status_code=422, detail="Face landmarks missing.")
+
+            embedding = l2_normalize(pipeline.extractor.align_and_embed(image, face.kps))
+            user_id, qdrant_point_id = enrollment_repo.save_enrollment(
+                external_id=clean_external_id,
+                full_name=clean_full_name,
+                role=clean_role,
+                id_type=id_type,
+                model_pack=pipeline.extractor.model_pack,
+                embedding=embedding,
+            )
+            return EnrollResponse(
+                user_id=user_id,
+                qdrant_point_id=qdrant_point_id,
+                external_id=clean_external_id,
+                full_name=clean_full_name,
+                role=clean_role,
+                id_type=id_type,
+                model_pack=pipeline.extractor.model_pack,
+                face_size=(face_w, face_h),
+                laplacian_var=round(laplacian_var, 2),
+            )
+
+        return await run_in_threadpool(_extract_and_save)
+
     return app
 
 
@@ -199,4 +385,14 @@ def build_default_inference_app(config: InferenceConfig | None = None) -> FastAP
         config=cfg,
     )
     attendance_repo = PostgresAttendanceRepository(postgres_dsn=cfg.postgres_dsn)
-    return create_inference_app(pipeline=pipeline, attendance_repo=attendance_repo)
+    enrollment_repo = HybridEnrollmentRepository(
+        postgres_dsn=cfg.postgres_dsn,
+        qdrant_client=qdrant,
+        collection_name=cfg.qdrant_collection,
+    )
+    return create_inference_app(
+        pipeline=pipeline,
+        attendance_repo=attendance_repo,
+        enrollment_repo=enrollment_repo,
+        user_directory_repo=enrollment_repo,
+    )
