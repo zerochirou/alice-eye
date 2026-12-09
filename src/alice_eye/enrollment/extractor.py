@@ -44,14 +44,19 @@ class InsightFaceExtractor:
         models_dir: Path = Path("models"),
         det_size: tuple[int, int] = (640, 640),
         providers: list[str] | None = None,
+        sess_options: Any | None = None,
     ) -> None:
         self._pack = pack
         insightface_root = models_dir / "insightface"
         active_providers = providers or ["CPUExecutionProvider"]
+        kwargs: dict[str, Any] = {}
+        if sess_options is not None:
+            kwargs["sess_options"] = sess_options
         self._app: Any = FaceAnalysis(
             name=pack,
             root=str(insightface_root),
             providers=active_providers,
+            **kwargs,
         )
         self._app.prepare(ctx_id=-1, det_size=det_size)
         self._rec_model: Any = self._app.models["recognition"]

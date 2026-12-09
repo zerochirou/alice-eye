@@ -50,6 +50,11 @@ class InferencePipeline:
         """Return face detector and embedding extractor."""
         return self._extractor
 
+    @property
+    def searcher(self) -> VectorSearcher:
+        """Return vector similarity searcher."""
+        return self._searcher
+
     def infer_file(self, image_path: Path) -> FrameInferenceResult:
         """Load an image from disk and run the full inference pipeline."""
         raw = cv2.imread(str(image_path))

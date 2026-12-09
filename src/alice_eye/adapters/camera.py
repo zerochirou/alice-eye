@@ -93,6 +93,44 @@ class OpenCVFrameGrabber:
                     cap.release()
 
 
+class MotionGate:
+    """Cheap downscaled frame-diff filter to skip inference on static scenes."""
+
+    def __init__(
+        self,
+        threshold: float = 0.015,
+        *,
+        sample_size: tuple[int, int] = (160, 90),
+        pixel_diff_cutoff: int = 20,
+    ) -> None:
+        self._threshold = max(0.0, threshold)
+        self._sample_size = sample_size
+        self._pixel_diff_cutoff = pixel_diff_cutoff
+        self._prev_frames: dict[str, NDArray[np.uint8]] = {}
+        self._lock = threading.Lock()
+
+    def should_infer(self, camera_id: str, frame: NDArray[np.uint8]) -> tuple[bool, float]:
+        """Return (should_run_inference, motion_ratio) for the given camera frame."""
+        if self._threshold <= 0.0:
+            return True, 1.0
+
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        small = np.asarray(
+            cv2.resize(gray, self._sample_size, interpolation=cv2.INTER_AREA),
+            dtype=np.uint8,
+        )
+        with self._lock:
+            prev = self._prev_frames.get(camera_id)
+            self._prev_frames[camera_id] = small
+            if prev is None or prev.shape != small.shape:
+                return True, 1.0
+
+        diff = cv2.absdiff(prev, small)
+        changed = int(np.count_nonzero(diff > self._pixel_diff_cutoff))
+        ratio = changed / float(small.size)
+        return ratio >= self._threshold, ratio
+
+
 class CameraInferenceAdapter:
     """InstrumentAdapter that runs 6-stage face inference and deduplicated attendance."""
 
@@ -104,6 +142,7 @@ class CameraInferenceAdapter:
         cooldown: AttendanceCooldown | None = None,
         frame_grabber: FrameGrabber | None = None,
         max_concurrent_inferences: int = 4,
+        motion_threshold: float = 0.0,
     ) -> None:
         self._pipeline = pipeline
         self._attendance_repo = attendance_repo
@@ -113,6 +152,7 @@ class CameraInferenceAdapter:
         )
         self._grabber: FrameGrabber = frame_grabber or OpenCVFrameGrabber()
         self._semaphore = asyncio.Semaphore(max(1, max_concurrent_inferences))
+        self._motion_gate = MotionGate(threshold=motion_threshold)
         self._sequences: dict[str, int] = {}
 
     async def connect(self) -> None:
@@ -130,6 +170,23 @@ class CameraInferenceAdapter:
     async def poll(self, spec: InstrumentSpec) -> list[Observation]:
         """Grab one frame from the camera/RTSP stream, infer faces, and record attendance."""
         frame = await asyncio.to_thread(self._grabber.grab_frame, spec.endpoint)
+        should_infer, motion_ratio = self._motion_gate.should_infer(spec.id, frame)
+        if not should_infer:
+            return [
+                Observation(
+                    instrument_id=spec.id,
+                    metric="camera_heartbeat",
+                    value=1,
+                    unit="frame",
+                    sequence=self._next_sequence(spec.id),
+                    payload={
+                        "faces_detected": 0,
+                        "motion_skipped": True,
+                        "motion_ratio": round(motion_ratio, 4),
+                    },
+                )
+            ]
+
         async with self._semaphore:
             result = await asyncio.to_thread(self._pipeline.infer_image, frame)
 

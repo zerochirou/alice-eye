@@ -22,10 +22,11 @@ from alice_eye.detection import DetectionRule, LoggingAlertSink
 from alice_eye.enrollment.extractor import InsightFaceExtractor
 from alice_eye.inference import (
     AttendanceCooldown,
+    CachedVectorSearcher,
     InferenceConfig,
     InferencePipeline,
     MiniFASNetDetector,
-    QdrantVectorSearcher,
+    build_onnx_session_options,
     resolve_onnx_providers,
 )
 from alice_eye.observability.logging import configure_logging
@@ -133,19 +134,23 @@ def main() -> None:
         attendance_repo = PostgresAttendanceRepository(postgres_dsn=inf_config.postgres_dsn)
 
     providers = resolve_onnx_providers(inf_config.onnx_providers)
+    sess_options = build_onnx_session_options(intra_op_threads=inf_config.onnx_intra_op_threads)
     extractor = InsightFaceExtractor(
         pack=inf_config.model_pack,
         models_dir=inf_config.models_dir,
         providers=providers,
+        sess_options=sess_options,
     )
     liveness = MiniFASNetDetector(
         model_path=inf_config.models_dir / "antispoof" / "minifasnet_v2.onnx",
         crop_scale=inf_config.liveness_crop_scale,
         providers=providers,
+        sess_options=sess_options,
     )
-    searcher = QdrantVectorSearcher(
+    searcher = CachedVectorSearcher(
         client=qdrant,
         collection_name=inf_config.qdrant_collection,
+        refresh_interval_s=inf_config.vector_cache_ttl_s,
     )
     pipeline = InferencePipeline(
         extractor=extractor,
@@ -162,6 +167,7 @@ def main() -> None:
         attendance_repo=attendance_repo,
         cooldown=cooldown,
         max_concurrent_inferences=args.max_concurrent_inferences,
+        motion_threshold=inf_config.motion_threshold,
     )
 
     adapters = AdapterRegistry(default_adapter=SimulatedAdapter())

@@ -11,11 +11,16 @@ from alice_eye.inference.models import (
     QualityFailureReason,
 )
 from alice_eye.inference.pipeline import InferencePipeline
-from alice_eye.inference.providers import resolve_onnx_providers
-from alice_eye.inference.search import QdrantVectorSearcher, VectorSearcher
+from alice_eye.inference.providers import build_onnx_session_options, resolve_onnx_providers
+from alice_eye.inference.search import (
+    CachedVectorSearcher,
+    QdrantVectorSearcher,
+    VectorSearcher,
+)
 
 __all__ = [
     "AttendanceCooldown",
+    "CachedVectorSearcher",
     "FaceDecision",
     "FaceInferenceResult",
     "FaceMatch",
@@ -27,6 +32,7 @@ __all__ = [
     "QdrantVectorSearcher",
     "QualityFailureReason",
     "VectorSearcher",
+    "build_onnx_session_options",
     "crop_for_liveness",
     "resolve_onnx_providers",
 ]

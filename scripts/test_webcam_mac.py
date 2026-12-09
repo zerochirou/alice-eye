@@ -15,12 +15,13 @@ from qdrant_client import QdrantClient
 from alice_eye.enrollment.extractor import InsightFaceExtractor
 from alice_eye.inference import (
     AttendanceCooldown,
+    CachedVectorSearcher,
     FaceDecision,
     FaceInferenceResult,
     InferenceConfig,
     InferencePipeline,
     MiniFASNetDetector,
-    QdrantVectorSearcher,
+    build_onnx_session_options,
     resolve_onnx_providers,
 )
 from alice_eye.storage.attendance import PostgresAttendanceRepository
@@ -222,17 +223,24 @@ def main() -> None:
         attendance_repo = PostgresAttendanceRepository(postgres_dsn=cfg.postgres_dsn)
 
     providers = resolve_onnx_providers(cfg.onnx_providers)
+    sess_options = build_onnx_session_options(intra_op_threads=cfg.onnx_intra_op_threads)
     extractor = InsightFaceExtractor(
         pack=cfg.model_pack,
         models_dir=cfg.models_dir,
         providers=providers,
+        sess_options=sess_options,
     )
     liveness = MiniFASNetDetector(
         model_path=cfg.models_dir / "antispoof" / "minifasnet_v2.onnx",
         crop_scale=cfg.liveness_crop_scale,
         providers=providers,
+        sess_options=sess_options,
     )
-    searcher = QdrantVectorSearcher(client=qdrant, collection_name=cfg.qdrant_collection)
+    searcher = CachedVectorSearcher(
+        client=qdrant,
+        collection_name=cfg.qdrant_collection,
+        refresh_interval_s=cfg.vector_cache_ttl_s,
+    )
     pipeline = InferencePipeline(
         extractor=extractor,
         liveness=liveness,

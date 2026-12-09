@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import threading
 from datetime import datetime
-from typing import Protocol
+from typing import Any, Protocol
 from uuid import UUID
 
 import psycopg
@@ -52,10 +53,38 @@ class AttendanceRepository(Protocol):
 
 
 class PostgresAttendanceRepository:
-    """Writes and reads attendance_logs rows in PostgreSQL."""
+    """Writes and reads attendance_logs rows in PostgreSQL with connection reuse."""
 
     def __init__(self, postgres_dsn: str) -> None:
         self._dsn = postgres_dsn
+        self._local = threading.local()
+        self._conns: list[psycopg.Connection[Any]] = []
+        self._conns_lock = threading.Lock()
+
+    def _get_conn(self) -> psycopg.Connection[Any]:
+        conn: psycopg.Connection[Any] | None = getattr(self._local, "conn", None)
+        if conn is not None and not conn.closed:
+            return conn
+        conn = psycopg.connect(self._dsn)
+        self._local.conn = conn
+        with self._conns_lock:
+            self._conns.append(conn)
+        return conn
+
+    def _reset_conn(self) -> None:
+        conn: psycopg.Connection[Any] | None = getattr(self._local, "conn", None)
+        self._local.conn = None
+        if conn is not None and not conn.closed:
+            conn.close()
+
+    def close(self) -> None:
+        """Close all cached PostgreSQL connections."""
+        with self._conns_lock:
+            conns = list(self._conns)
+            self._conns.clear()
+        for conn in conns:
+            if not conn.closed:
+                conn.close()
 
     def record_attendance(
         self,
@@ -69,21 +98,26 @@ class PostgresAttendanceRepository:
         """Insert one attendance log row and return the persisted record."""
         conf = _clamp_unit(confidence_score)
         live = _clamp_unit(liveness_score)
-        with psycopg.connect(self._dsn) as conn, conn.cursor() as cur:
-            cur.execute(
-                """
-                INSERT INTO attendance_logs (
-                    user_id, camera_id, confidence_score, liveness_score, snapshot_path
+        try:
+            conn = self._get_conn()
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO attendance_logs (
+                        user_id, camera_id, confidence_score, liveness_score, snapshot_path
+                    )
+                    VALUES (%s, %s, %s, %s, %s)
+                    RETURNING id, user_id, camera_id, timestamp,
+                              confidence_score, liveness_score, snapshot_path
+                    """,
+                    (user_id, camera_id, conf, live, snapshot_path),
                 )
-                VALUES (%s, %s, %s, %s, %s)
-                RETURNING id, user_id, camera_id, timestamp,
-                          confidence_score, liveness_score, snapshot_path
-                """,
-                (user_id, camera_id, conf, live, snapshot_path),
-            )
-            row = cur.fetchone()
-            assert row is not None
-            conn.commit()
+                row = cur.fetchone()
+                assert row is not None
+                conn.commit()
+        except psycopg.Error:
+            self._reset_conn()
+            raise
         return AttendanceRecord(
             id=int(row[0]),
             user_id=row[1],
@@ -123,9 +157,15 @@ class PostgresAttendanceRepository:
             ORDER BY a.timestamp DESC
             LIMIT %s
         """
-        with psycopg.connect(self._dsn) as conn, conn.cursor() as cur:
-            cur.execute(query, params)
-            rows = cur.fetchall()
+        try:
+            conn = self._get_conn()
+            with conn.cursor() as cur:
+                cur.execute(query, params)
+                rows = cur.fetchall()
+            conn.rollback()
+        except psycopg.Error:
+            self._reset_conn()
+            raise
         return [
             AttendanceRecord(
                 id=int(row[0]),

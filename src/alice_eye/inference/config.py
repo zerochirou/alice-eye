@@ -128,3 +128,28 @@ class InferenceConfig(BaseSettings):
             "ALICE_EYE_ONNX_PROVIDERS",
         ),
     )
+    onnx_intra_op_threads: int | None = Field(
+        default=None,
+        ge=1,
+        validation_alias=AliasChoices(
+            "ONNX_INTRA_OP_THREADS",
+            "ALICE_EYE_ONNX_INTRA_OP_THREADS",
+        ),
+    )
+    motion_threshold: float = Field(
+        default=0.015,
+        ge=0.0,
+        le=1.0,
+        validation_alias=AliasChoices(
+            "MOTION_THRESHOLD",
+            "ALICE_EYE_MOTION_THRESHOLD",
+        ),
+    )
+    vector_cache_ttl_s: float = Field(
+        default=30.0,
+        ge=0.0,
+        validation_alias=AliasChoices(
+            "VECTOR_CACHE_TTL_S",
+            "ALICE_EYE_VECTOR_CACHE_TTL_S",
+        ),
+    )

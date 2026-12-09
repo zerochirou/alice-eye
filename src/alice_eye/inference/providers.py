@@ -2,9 +2,29 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Sequence
 
 import onnxruntime as ort  # type: ignore[import-untyped]
+
+
+def build_onnx_session_options(
+    *,
+    intra_op_threads: int | None = None,
+    inter_op_threads: int = 1,
+) -> ort.SessionOptions:
+    """Create SessionOptions tuned to prevent CPU thread oversubscription."""
+    opts = ort.SessionOptions()
+    cpu_count = os.cpu_count() or 4
+    resolved_intra = (
+        max(1, intra_op_threads)
+        if intra_op_threads is not None
+        else min(4, max(1, cpu_count // 2))
+    )
+    opts.intra_op_num_threads = resolved_intra
+    opts.inter_op_num_threads = max(1, inter_op_threads)
+    opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+    return opts
 
 _PRESETS: dict[str, tuple[str, ...]] = {
     # Prefer GPU acceleration (TensorRT/CUDA) when available; stay on CPU on macOS

@@ -26,13 +26,14 @@ from alice_eye.enrollment.repository import (
 )
 from alice_eye.enrollment.service import compute_laplacian_variance, l2_normalize
 from alice_eye.inference import (
+    CachedVectorSearcher,
     FaceDecision,
     FaceMatch,
     InferenceConfig,
     InferencePipeline,
     MiniFASNetDetector,
-    QdrantVectorSearcher,
     QualityFailureReason,
+    build_onnx_session_options,
     resolve_onnx_providers,
 )
 from alice_eye.storage.attendance import (
@@ -342,6 +343,8 @@ def create_inference_app(
                 model_pack=pipeline.extractor.model_pack,
                 embedding=embedding,
             )
+            if isinstance(pipeline.searcher, CachedVectorSearcher):
+                pipeline.searcher.refresh()
             return EnrollResponse(
                 user_id=user_id,
                 qdrant_point_id=qdrant_point_id,
@@ -367,17 +370,24 @@ def build_default_inference_app(config: InferenceConfig | None = None) -> FastAP
     init_qdrant_collection(qdrant, collection_name=cfg.qdrant_collection)
 
     providers = resolve_onnx_providers(cfg.onnx_providers)
+    sess_options = build_onnx_session_options(intra_op_threads=cfg.onnx_intra_op_threads)
     extractor = InsightFaceExtractor(
         pack=cfg.model_pack,
         models_dir=cfg.models_dir,
         providers=providers,
+        sess_options=sess_options,
     )
     liveness = MiniFASNetDetector(
         model_path=cfg.models_dir / "antispoof" / "minifasnet_v2.onnx",
         crop_scale=cfg.liveness_crop_scale,
         providers=providers,
+        sess_options=sess_options,
     )
-    searcher = QdrantVectorSearcher(client=qdrant, collection_name=cfg.qdrant_collection)
+    searcher = CachedVectorSearcher(
+        client=qdrant,
+        collection_name=cfg.qdrant_collection,
+        refresh_interval_s=cfg.vector_cache_ttl_s,
+    )
     pipeline = InferencePipeline(
         extractor=extractor,
         liveness=liveness,

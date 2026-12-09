@@ -66,12 +66,17 @@ class MiniFASNetDetector:
         model_path: Path = Path("models/antispoof/minifasnet_v2.onnx"),
         crop_scale: float = 2.7,
         providers: list[str] | None = None,
+        sess_options: Any | None = None,
     ) -> None:
         if not model_path.exists():
             raise FileNotFoundError(f"MiniFASNet model not found at {model_path}")
         self._crop_scale = crop_scale
         active_providers = providers or ["CPUExecutionProvider"]
-        self._session: Any = ort.InferenceSession(str(model_path), providers=active_providers)
+        self._session: Any = ort.InferenceSession(
+            str(model_path),
+            sess_options=sess_options,
+            providers=active_providers,
+        )
         self._input_name: str = self._session.get_inputs()[0].name
         self._output_name: str = self._session.get_outputs()[0].name
 
