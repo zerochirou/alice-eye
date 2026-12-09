@@ -21,6 +21,7 @@ from alice_eye.inference import (
     InferencePipeline,
     MiniFASNetDetector,
     QdrantVectorSearcher,
+    resolve_onnx_providers,
 )
 from alice_eye.storage.attendance import PostgresAttendanceRepository
 from alice_eye.storage.database import init_postgres_schema, init_qdrant_collection
@@ -199,11 +200,18 @@ def main() -> None:
         action="store_true",
         help="Print results to terminal without opening an OpenCV preview window.",
     )
+    parser.add_argument(
+        "--providers",
+        default=None,
+        help="ONNX provider preset/list (auto, cpu, coreml, cuda, tensorrt).",
+    )
     args = parser.parse_args()
 
     cfg = InferenceConfig()
     if args.pack is not None:
         cfg = cfg.model_copy(update={"model_pack": args.pack})
+    if args.providers is not None:
+        cfg = cfg.model_copy(update={"onnx_providers": args.providers})
 
     qdrant = QdrantClient(url=cfg.qdrant_url)
     init_qdrant_collection(qdrant, collection_name=cfg.qdrant_collection)
@@ -213,10 +221,16 @@ def main() -> None:
         init_postgres_schema(cfg.postgres_dsn)
         attendance_repo = PostgresAttendanceRepository(postgres_dsn=cfg.postgres_dsn)
 
-    extractor = InsightFaceExtractor(pack=cfg.model_pack, models_dir=cfg.models_dir)
+    providers = resolve_onnx_providers(cfg.onnx_providers)
+    extractor = InsightFaceExtractor(
+        pack=cfg.model_pack,
+        models_dir=cfg.models_dir,
+        providers=providers,
+    )
     liveness = MiniFASNetDetector(
         model_path=cfg.models_dir / "antispoof" / "minifasnet_v2.onnx",
         crop_scale=cfg.liveness_crop_scale,
+        providers=providers,
     )
     searcher = QdrantVectorSearcher(client=qdrant, collection_name=cfg.qdrant_collection)
     pipeline = InferencePipeline(

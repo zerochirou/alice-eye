@@ -23,6 +23,7 @@ from alice_eye.inference import (
     InferencePipeline,
     MiniFASNetDetector,
     QdrantVectorSearcher,
+    resolve_onnx_providers,
 )
 from alice_eye.observability.logging import configure_logging
 from alice_eye.runtime import SurveillanceRuntime
@@ -72,6 +73,11 @@ def main() -> None:
         action="store_true",
         help="Run inference without writing attendance logs to PostgreSQL.",
     )
+    parser.add_argument(
+        "--providers",
+        default=None,
+        help="ONNX provider preset/list (auto, cpu, coreml, cuda, tensorrt).",
+    )
     args = parser.parse_args()
 
     settings = Settings()
@@ -80,6 +86,8 @@ def main() -> None:
     inf_config = InferenceConfig()
     if args.pack is not None:
         inf_config = inf_config.model_copy(update={"model_pack": args.pack})
+    if args.providers is not None:
+        inf_config = inf_config.model_copy(update={"onnx_providers": args.providers})
 
     qdrant = QdrantClient(url=inf_config.qdrant_url)
     init_qdrant_collection(qdrant, collection_name=inf_config.qdrant_collection)
@@ -89,13 +97,16 @@ def main() -> None:
         init_postgres_schema(inf_config.postgres_dsn)
         attendance_repo = PostgresAttendanceRepository(postgres_dsn=inf_config.postgres_dsn)
 
+    providers = resolve_onnx_providers(inf_config.onnx_providers)
     extractor = InsightFaceExtractor(
         pack=inf_config.model_pack,
         models_dir=inf_config.models_dir,
+        providers=providers,
     )
     liveness = MiniFASNetDetector(
         model_path=inf_config.models_dir / "antispoof" / "minifasnet_v2.onnx",
         crop_scale=inf_config.liveness_crop_scale,
+        providers=providers,
     )
     searcher = QdrantVectorSearcher(
         client=qdrant,

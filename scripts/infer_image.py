@@ -13,6 +13,7 @@ from alice_eye.inference import (
     InferencePipeline,
     MiniFASNetDetector,
     QdrantVectorSearcher,
+    resolve_onnx_providers,
 )
 
 
@@ -38,16 +39,29 @@ def main() -> None:
         default=None,
         help="Optional Qdrant URL override (defaults to QDRANT_URL / .env).",
     )
+    parser.add_argument(
+        "--providers",
+        default=None,
+        help="ONNX provider preset/list (auto, cpu, coreml, cuda, tensorrt).",
+    )
     args = parser.parse_args()
 
     config = InferenceConfig()
     if args.qdrant_url is not None:
         config = config.model_copy(update={"qdrant_url": args.qdrant_url})
+    if args.providers is not None:
+        config = config.model_copy(update={"onnx_providers": args.providers})
 
-    extractor = InsightFaceExtractor(pack=args.pack, models_dir=args.models_dir)
+    providers = resolve_onnx_providers(config.onnx_providers)
+    extractor = InsightFaceExtractor(
+        pack=args.pack,
+        models_dir=args.models_dir,
+        providers=providers,
+    )
     liveness = MiniFASNetDetector(
         model_path=args.models_dir / "antispoof" / "minifasnet_v2.onnx",
         crop_scale=config.liveness_crop_scale,
+        providers=providers,
     )
     qdrant = QdrantClient(url=config.qdrant_url)
     searcher = QdrantVectorSearcher(client=qdrant, collection_name=config.qdrant_collection)

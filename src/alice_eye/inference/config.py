@@ -121,3 +121,10 @@ class InferenceConfig(BaseSettings):
             "ALICE_EYE_COOLDOWN_PER_CAMERA",
         ),
     )
+    onnx_providers: str = Field(
+        default="auto",
+        validation_alias=AliasChoices(
+            "ONNX_PROVIDERS",
+            "ALICE_EYE_ONNX_PROVIDERS",
+        ),
+    )

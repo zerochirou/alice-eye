@@ -11,6 +11,7 @@ from alice_eye.inference.models import (
     QualityFailureReason,
 )
 from alice_eye.inference.pipeline import InferencePipeline
+from alice_eye.inference.providers import resolve_onnx_providers
 from alice_eye.inference.search import QdrantVectorSearcher, VectorSearcher
 
 __all__ = [
@@ -27,4 +28,5 @@ __all__ = [
     "QualityFailureReason",
     "VectorSearcher",
     "crop_for_liveness",
+    "resolve_onnx_providers",
 ]

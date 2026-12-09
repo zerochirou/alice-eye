@@ -22,6 +22,7 @@ from alice_eye.inference import (
     MiniFASNetDetector,
     QdrantVectorSearcher,
     QualityFailureReason,
+    resolve_onnx_providers,
 )
 from alice_eye.storage.attendance import (
     AttendanceRecord,
@@ -179,10 +180,16 @@ def build_default_inference_app(config: InferenceConfig | None = None) -> FastAP
     qdrant = QdrantClient(url=cfg.qdrant_url)
     init_qdrant_collection(qdrant, collection_name=cfg.qdrant_collection)
 
-    extractor = InsightFaceExtractor(pack=cfg.model_pack, models_dir=cfg.models_dir)
+    providers = resolve_onnx_providers(cfg.onnx_providers)
+    extractor = InsightFaceExtractor(
+        pack=cfg.model_pack,
+        models_dir=cfg.models_dir,
+        providers=providers,
+    )
     liveness = MiniFASNetDetector(
         model_path=cfg.models_dir / "antispoof" / "minifasnet_v2.onnx",
         crop_scale=cfg.liveness_crop_scale,
+        providers=providers,
     )
     searcher = QdrantVectorSearcher(client=qdrant, collection_name=cfg.qdrant_collection)
     pipeline = InferencePipeline(
