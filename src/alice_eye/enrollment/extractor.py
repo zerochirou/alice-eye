@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -61,7 +62,13 @@ class InsightFaceExtractor:
 
     def detect(self, image: NDArray[np.uint8]) -> list[DetectedFace]:
         """Detect faces in a BGR image."""
-        raw_faces = self._app.get(image)
+        with warnings.catch_warnings():
+            warnings.filterwarnings(
+                "ignore",
+                message=".*`estimate` is deprecated.*",
+                category=FutureWarning,
+            )
+            raw_faces = self._app.get(image)
         results: list[DetectedFace] = []
         for face in raw_faces:
             x1, y1, x2, y2 = (float(v) for v in face.bbox[:4])
@@ -79,6 +86,12 @@ class InsightFaceExtractor:
         self, image: NDArray[np.uint8], kps: NDArray[np.float32]
     ) -> NDArray[np.float32]:
         """Align face to 112x112 pixels and extract a 512-dim float32 embedding."""
-        aligned = face_align.norm_crop(image, landmark=kps, image_size=112, mode="arcface")
+        with warnings.catch_warnings():
+            warnings.filterwarnings(
+                "ignore",
+                message=".*`estimate` is deprecated.*",
+                category=FutureWarning,
+            )
+            aligned = face_align.norm_crop(image, landmark=kps, image_size=112, mode="arcface")
         feat = self._rec_model.get_feat(aligned)
         return np.asarray(feat, dtype=np.float32).reshape(-1)

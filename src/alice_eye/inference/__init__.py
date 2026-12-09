@@ -1,0 +1,30 @@
+"""Face inference pipeline: detection, quality gate, liveness, embedding, and vector search."""
+
+from alice_eye.inference.config import InferenceConfig
+from alice_eye.inference.cooldown import AttendanceCooldown
+from alice_eye.inference.liveness import LivenessDetector, MiniFASNetDetector, crop_for_liveness
+from alice_eye.inference.models import (
+    FaceDecision,
+    FaceInferenceResult,
+    FaceMatch,
+    FrameInferenceResult,
+    QualityFailureReason,
+)
+from alice_eye.inference.pipeline import InferencePipeline
+from alice_eye.inference.search import QdrantVectorSearcher, VectorSearcher
+
+__all__ = [
+    "AttendanceCooldown",
+    "FaceDecision",
+    "FaceInferenceResult",
+    "FaceMatch",
+    "FrameInferenceResult",
+    "InferenceConfig",
+    "InferencePipeline",
+    "LivenessDetector",
+    "MiniFASNetDetector",
+    "QdrantVectorSearcher",
+    "QualityFailureReason",
+    "VectorSearcher",
+    "crop_for_liveness",
+]

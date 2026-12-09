@@ -1,0 +1,29 @@
+# Example multi-stream camera/RTSP fleet configuration for real-time face attendance.
+# Endpoints can be RTSP URLs, HTTP/MJPEG URLs, video file paths, or webcam indices ("0").
+
+[[instruments]]
+id = "cam-lobby-01"
+name = "Lobby Entrance Camera 01"
+kind = "camera"
+endpoint = "rtsp://admin:password@192.168.1.101:554/Streaming/Channels/101"
+poll_interval_s = 0.5
+enabled = true
+tags = ["entrance", "attendance"]
+
+[[instruments]]
+id = "cam-gate-02"
+name = "Turnstile Gate Camera 02"
+kind = "camera"
+endpoint = "rtsp://admin:password@192.168.1.102:554/Streaming/Channels/101"
+poll_interval_s = 0.5
+enabled = true
+tags = ["gate", "attendance"]
+
+# Example local webcam:
+# [[instruments]]
+# id = "cam-webcam-0"
+# name = "Local Webcam"
+# kind = "camera"
+# endpoint = "0"
+# poll_interval_s = 0.5
+# enabled = true

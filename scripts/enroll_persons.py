@@ -95,7 +95,13 @@ def main() -> None:
         )
         for ev in res.evaluations:
             if not ev.accepted:
-                print(f"  - REJECTED {ev.path.name}: {ev.reason}")
+                details: list[str] = []
+                if ev.laplacian_var is not None:
+                    details.append(f"lap_var={ev.laplacian_var:.1f}")
+                if ev.face_size is not None:
+                    details.append(f"size={ev.face_size[0]}x{ev.face_size[1]}")
+                suffix = f" ({', '.join(details)})" if details else ""
+                print(f"  - REJECTED {ev.path.name}: {ev.reason}{suffix}")
 
 
 if __name__ == "__main__":

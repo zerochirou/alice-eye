@@ -1,0 +1,135 @@
+"""PostgreSQL repository for recording and querying attendance_logs."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Protocol
+from uuid import UUID
+
+import psycopg
+from pydantic import BaseModel
+
+
+def _clamp_unit(value: float) -> float:
+    return max(0.0, min(1.0, float(value)))
+
+
+class AttendanceRecord(BaseModel):
+    """Single row from the PostgreSQL attendance_logs table."""
+
+    id: int
+    user_id: UUID
+    camera_id: str
+    timestamp: datetime
+    confidence_score: float
+    liveness_score: float
+    snapshot_path: str | None = None
+
+
+class AttendanceRepository(Protocol):
+    """Persistence contract for attendance logs."""
+
+    def record_attendance(
+        self,
+        *,
+        user_id: UUID,
+        camera_id: str,
+        confidence_score: float,
+        liveness_score: float,
+        snapshot_path: str | None = None,
+    ) -> AttendanceRecord: ...
+
+    def list_recent(
+        self,
+        *,
+        limit: int = 50,
+        camera_id: str | None = None,
+        user_id: UUID | None = None,
+    ) -> list[AttendanceRecord]: ...
+
+
+class PostgresAttendanceRepository:
+    """Writes and reads attendance_logs rows in PostgreSQL."""
+
+    def __init__(self, postgres_dsn: str) -> None:
+        self._dsn = postgres_dsn
+
+    def record_attendance(
+        self,
+        *,
+        user_id: UUID,
+        camera_id: str,
+        confidence_score: float,
+        liveness_score: float,
+        snapshot_path: str | None = None,
+    ) -> AttendanceRecord:
+        """Insert one attendance log row and return the persisted record."""
+        conf = _clamp_unit(confidence_score)
+        live = _clamp_unit(liveness_score)
+        with psycopg.connect(self._dsn) as conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO attendance_logs (
+                    user_id, camera_id, confidence_score, liveness_score, snapshot_path
+                )
+                VALUES (%s, %s, %s, %s, %s)
+                RETURNING id, user_id, camera_id, timestamp,
+                          confidence_score, liveness_score, snapshot_path
+                """,
+                (user_id, camera_id, conf, live, snapshot_path),
+            )
+            row = cur.fetchone()
+            assert row is not None
+            conn.commit()
+        return AttendanceRecord(
+            id=int(row[0]),
+            user_id=row[1],
+            camera_id=str(row[2]),
+            timestamp=row[3],
+            confidence_score=float(row[4]),
+            liveness_score=float(row[5]),
+            snapshot_path=str(row[6]) if row[6] is not None else None,
+        )
+
+    def list_recent(
+        self,
+        *,
+        limit: int = 50,
+        camera_id: str | None = None,
+        user_id: UUID | None = None,
+    ) -> list[AttendanceRecord]:
+        """Return recent attendance logs ordered newest-first."""
+        clauses: list[str] = []
+        params: list[object] = []
+        if camera_id is not None:
+            clauses.append("camera_id = %s")
+            params.append(camera_id)
+        if user_id is not None:
+            clauses.append("user_id = %s")
+            params.append(user_id)
+
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(limit)
+        query = f"""
+            SELECT id, user_id, camera_id, timestamp,
+                   confidence_score, liveness_score, snapshot_path
+            FROM attendance_logs
+            {where_sql}
+            ORDER BY timestamp DESC
+            LIMIT %s
+        """
+        with psycopg.connect(self._dsn) as conn, conn.cursor() as cur:
+            cur.execute(query, params)
+            rows = cur.fetchall()
+        return [
+            AttendanceRecord(
+                id=int(row[0]),
+                user_id=row[1],
+                camera_id=str(row[2]),
+                timestamp=row[3],
+                confidence_score=float(row[4]),
+                liveness_score=float(row[5]),
+                snapshot_path=str(row[6]) if row[6] is not None else None,
+            )
+            for row in rows
+        ]

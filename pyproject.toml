@@ -5,6 +5,7 @@ description = "High-concurrency surveillance instruments ingestion and monitorin
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
+    "fastapi>=0.166.0",
     "insightface>=2.1",
     "numpy>=2.5.5",
     "onnxruntime>=1.32.0",
@@ -12,8 +13,10 @@ dependencies = [
     "psycopg[binary]>=3.3.10",
     "pydantic>=2.10,<3",
     "pydantic-settings>=2.7,<3",
+    "python-multipart>=0.0.34",
     "qdrant-client>=1.20.0",
     "structlog>=24.4,<26",
+    "uvicorn>=0.56.0",
 ]
 
 [project.scripts]

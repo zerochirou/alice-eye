@@ -1,0 +1,12 @@
+# Konfigurasi kamera desktop (macOS FaceTime / webcam default index 0)
+# Jalankan dengan:
+#   uv run python scripts/run_cameras.py --config configs/webcam.mac.toml --pack buffalo_l
+
+[[instruments]]
+id = "mac-webcam-01"
+name = "Mac Desktop Webcam"
+kind = "camera"
+endpoint = "0"
+poll_interval_s = 0.5
+enabled = true
+tags = ["desktop", "mac", "webcam"]

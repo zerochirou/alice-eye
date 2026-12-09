@@ -23,8 +23,9 @@ IMAGE_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".bmp", ".webp"})
 def compute_laplacian_variance(
     image: NDArray[np.uint8],
     bbox: tuple[float, float, float, float] | None = None,
+    reference_size: tuple[int, int] = (160, 160),
 ) -> float:
-    """Compute Laplacian variance (sharpness) on the face crop or full image."""
+    """Compute scale-invariant Laplacian variance (sharpness) on the face crop."""
     region = image
     if bbox is not None:
         h, w = image.shape[:2]
@@ -36,7 +37,8 @@ def compute_laplacian_variance(
             region = image[y1:y2, x1:x2]
 
     gray = cv2.cvtColor(region, cv2.COLOR_BGR2GRAY)
-    laplacian = cv2.Laplacian(gray, cv2.CV_64F)
+    normalized = cv2.resize(gray, reference_size, interpolation=cv2.INTER_AREA)
+    laplacian = cv2.Laplacian(normalized, cv2.CV_64F)
     return float(laplacian.var())
 
 
